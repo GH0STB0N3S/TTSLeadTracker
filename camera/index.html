@@ -141,7 +141,7 @@ textarea.in{min-height:92px;resize:vertical;line-height:1.4}
   <div class="strip" id="strip" aria-label="Photos in this stop"></div>
   <div class="form">
     <label class="sr" for="company" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Company</label>
-    <input class="in" id="company" placeholder="Company name" autocomplete="off" autocapitalize="words" enterkeyhint="done">
+    <input class="in" id="company" placeholder="Company name (optional, filled in from photos later)" autocomplete="off" autocapitalize="words" enterkeyhint="done">
     <div class="heat" role="group" aria-label="Interest">
       <button class="h ni" data-heat="ni" type="button" aria-pressed="false">Not<br>interested</button>
       <button class="h cold" data-heat="cold" type="button" aria-pressed="false">Cold</button>
@@ -201,10 +201,11 @@ let today = dayKey();
 const urls = new Set();
 function blobURL(b) { const u = URL.createObjectURL(b); urls.add(u); return u; }
 function freeURLs() { urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); }
+const autoLabel = st => `Stop at ${timeLabel(st.created)} · name to confirm`;
 function stopCard(st) {
   const ph = st.photos[0];
   return `<button class="stop" type="button" data-id="${esc(st.id)}">${ph ? `<img class="th" alt="" src="${blobURL(ph.blob)}">` : '<span class="th">No photo</span>'}
-    <span class="tx"><b>${esc(st.company || 'Unnamed stop')}</b><span class="ln">${esc(timeLabel(st.created))}${st.note ? ' · ' + esc(st.note) : ''}</span>
+    <span class="tx"><b>${esc(st.company || autoLabel(st))}</b><span class="ln">${esc(timeLabel(st.created))}${st.note ? ' · ' + esc(st.note) : ''}</span>
     <span class="tag ${st.heat ? 't-' + st.heat : 't-none'}">${st.heat ? HEAT[st.heat] : 'No rating'}</span></span></button>`;
 }
 async function renderHome() {
@@ -334,13 +335,15 @@ function viewPhoto(i) {
 function getLoc() {
   return new Promise(res => {
     if (!locOn || !navigator.geolocation) return res(null);
+    setTimeout(() => res(null), 5000);
     navigator.geolocation.getCurrentPosition(p => res({lat:+p.coords.latitude.toFixed(6), lon:+p.coords.longitude.toFixed(6), acc:Math.round(p.coords.accuracy)}), () => res(null), {enableHighAccuracy:true, timeout:8000, maximumAge:60000});
   });
 }
 $('#save').onclick = async () => {
   const btn = $('#save'); if (btn.disabled) return;
   cur.company = $('#company').value.trim(); cur.note = $('#note').value.trim();
-  if (!cur.company && !cur.note && !cur.photos.length) return toast('Add a photo, a name or a note first');
+  if (!cur.company && !cur.note && !cur.photos.length && !cur.heat) return toast('Take a photo first');
+  cur.autoName = !cur.company;
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     if (!cur.gps) cur.gps = await getLoc();
@@ -369,8 +372,8 @@ async function exportDay(day) {
   stops.forEach((s, i) => {
     const folder = `${pad(i + 1)}-${slug(s.company)}`;
     const files = s.photos.map((p, j) => { const n = `${folder}/photo-${pad(j + 1)}.jpg`; zip.file(`${root}/${n}`, p.blob); return n; });
-    out.push({n:i + 1, company:s.company, rating:s.heat ? HEAT[s.heat] : '', note:s.note, time:s.created, location:s.gps, photos:files});
-    txt.push(`${i + 1}. ${s.company || 'Unnamed stop'}  (${timeLabel(s.created)})`, `   Rating: ${s.heat ? HEAT[s.heat] : 'none'}`);
+    out.push({n:i + 1, company:s.company, name_needed:!s.company, rating:s.heat ? HEAT[s.heat] : '', note:s.note, time:s.created, location:s.gps, photos:files});
+    txt.push(`${i + 1}. ${s.company || 'NAME NEEDED (read it from the photos)'}  (${timeLabel(s.created)})`, `   Rating: ${s.heat ? HEAT[s.heat] : 'none'}`);
     if (s.note) txt.push(`   Notes: ${s.note}`);
     if (s.gps) txt.push(`   Location: ${s.gps.lat}, ${s.gps.lon} (±${s.gps.acc} m)  https://maps.apple.com/?ll=${s.gps.lat},${s.gps.lon}`);
     txt.push(`   Photos: ${files.length}`, '');
@@ -390,7 +393,7 @@ async function exportDay(day) {
 $('#exportToday').onclick = () => exportDay(dayKey());
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-renderHome();
+renderHome().then(() => openStop(null));
 </script>
 </body>
 </html>
