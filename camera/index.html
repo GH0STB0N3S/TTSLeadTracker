@@ -444,7 +444,7 @@ const zMin = () => (Z.hw && Z.hw.min < 1) ? Math.max(Z.hw.min, 0.5) : (Z.ultra ?
 const zLabel = z => { const r = Math.round(z * 10) / 10; return (r < 1 ? r.toString().replace(/^0/, '') : r.toString()) + '×'; };
 async function camFeatures() {
   const t = stream && stream.getVideoTracks()[0]; if (!t) return;
-  Z.track = t;
+  Z.track = t; zLast = null;
   let cap = {}; try { cap = t.getCapabilities ? t.getCapabilities() : {}; } catch (e) {}
   if (!Z.onUltra) {
     Z.hw = cap.zoom && cap.zoom.max > cap.zoom.min ? {min:cap.zoom.min, max:cap.zoom.max, step:cap.zoom.step || 0.1} : null;
@@ -456,7 +456,7 @@ async function camFeatures() {
       Z.ultra = Z.devs.find(d => /ultra ?wide/i.test(d.label) && !/front/i.test(d.label)) || null;
     } catch (e) { Z.devs = []; }
   }
-  Z.report = `Zoom: ${Z.hw ? `real lens zoom ${Z.hw.min}–${Z.hw.max}×` : 'digital only (crops)'} · 0.5× lens: ${Z.ultra ? 'found' : (Z.hw && Z.hw.min < 1 ? 'via zoom' : 'not found')} · Flash: ${Z.torch ? 'supported' : 'not supported'}`;
+  Z.report = `v6 · Zoom: ${Z.hw ? `real lens zoom ${Z.hw.min}–${Z.hw.max}×` : 'digital only (crops)'} · 0.5× lens: ${Z.ultra ? 'found' : (Z.hw && Z.hw.min < 1 ? 'via zoom' : 'not found')} · Flash: ${Z.torch ? 'supported' : 'not supported'}`;
   $('#flashBtn').hidden = !Z.torch; paintFlash();
   buildChips(); applyZoom(Z.z, true);
   if (!Z.reported) { Z.reported = true; setMeta('camReport', Z.report + ` · ${t.label || 'camera'} · ${navigator.userAgent.match(/OS [\d_]+/) ? navigator.userAgent.match(/OS [\d_]+/)[0].replace(/_/g, '.') : ''}`); toast('Camera check · ' + Z.report, 7000); }
@@ -472,7 +472,21 @@ function paintChips() {
   let act = vals.reduce((a, v) => (v <= z + 0.001 ? v : a), vals[0]);
   btns.forEach(b => { const v = +b.dataset.z, on = v === act; b.classList.toggle('a', on); b.textContent = on ? zLabel(on && Math.abs(z - v) > 0.05 ? z : v) : (v === 0.5 ? '.5' : v); b.setAttribute('aria-pressed', on); });
 }
-let zPending = null, zBusy = false;
+let zPending = null, zBusy = false, zLast = null, zErr = '', zStuck = 0;
+/* send zoom to the camera one request at a time, newest value only, never the same value twice */
+async function zPump() {
+  zBusy = true;
+  while (zPending !== null) {
+    const q = zPending; zPending = null;
+    if (zLast !== null && Math.abs(q - zLast) < 0.001) continue;
+    const t = stream && stream.getVideoTracks()[0]; if (!t) break;
+    let done = false;
+    const watchdog = new Promise(r => setTimeout(() => { if (!done) { zStuck++; zErr = 'camera slow to respond'; } r(); }, 2000));
+    try { await Promise.race([t.applyConstraints({advanced:[{zoom:q}]}).then(() => { done = true; zLast = q; }), watchdog]); }
+    catch (e) { done = true; zErr = (e && (e.name + ' ' + (e.message || ''))) || 'error'; zLast = null; }
+  }
+  zBusy = false;
+}
 async function applyZoom(z, quiet) {
   z = Math.min(zMax(), Math.max(zMin(), z)); if (!isFinite(z)) z = 1;
   const same = Math.abs(z - Z.z) < 0.001; Z.z = z;
@@ -481,9 +495,8 @@ async function applyZoom(z, quiet) {
   const v = $('#video');
   if (Z.hw && !Z.onUltra) {
     v.style.transform = '';
-    zPending = Math.min(Z.hw.max, Math.round(z / Z.hw.step) * Z.hw.step); if (zBusy) return; zBusy = true;
-    while (zPending !== null) { const q = zPending; zPending = null; try { await Promise.race([Z.track.applyConstraints({advanced:[{zoom:q}]}), new Promise(r => setTimeout(r, 700))]); } catch (e) {} }
-    zBusy = false;
+    zPending = Math.min(Z.hw.max, Math.max(Z.hw.min, Math.round(z / Z.hw.step) * Z.hw.step));
+    if (!zBusy) zPump();
   } else v.style.transform = !Z.onUltra && z > 1 ? `scale(${z})` : '';
   paintChips(); if (!quiet) showWheel();
   if (same && !quiet && (z >= zMax() - 0.001 || z <= zMin() + 0.001) && navigator.vibrate) navigator.vibrate(8);
@@ -804,7 +817,7 @@ function syncDlg() {
     <p>${on ? 'Stops upload to your private TTSFieldInbox repo, encrypted with the tracker password.' : 'Paste your GitHub token and the tracker password once. After that every saved stop uploads by itself.'}</p>
     <input class="in" id="ghTok" type="password" autocomplete="off" placeholder="${on ? 'New GitHub token (optional)' : 'GitHub token (github_pat_…)'}" style="margin:6px 0">
     <input class="in" id="ghPw" type="password" autocomplete="current-password" placeholder="Tracker password" style="margin:6px 0">
-    <p style="font-size:12.5px;color:#aab3c9;margin:2px 0 6px">${esc(Z.report ? "Camera check: " + Z.report : "")}</p>
+    <p style="font-size:12.5px;color:#aab3c9;margin:2px 0 6px">${esc(Z.report ? "Camera check: " + Z.report + (zErr ? " · last zoom issue: " + zErr + " (" + zStuck + ")" : "") : "")}</p>
     <p id="ghMsg" role="status" style="min-height:1.2em;color:#ffd27a"></p>
     <div class="acts">${on ? '<button class="gbtn danger" type="button" data-a="off">Turn off</button>' : ''}<button class="gbtn" type="button" data-a="no">Close</button><button class="gbtn" type="button" data-a="go">${on ? 'Update' : 'Turn on'}</button></div></div>`;
   d.onclick = async e => {
