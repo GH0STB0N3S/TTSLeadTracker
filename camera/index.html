@@ -425,10 +425,12 @@ async function openStop(id) {
   $('#back').textContent = cur.day === dayKey() ? '‹ Today' : '‹ Back';
   $('#locToggle').textContent = locOn ? '📍 Location on' : '📍 Location off';
   $('#home').hidden = true; $('#stopView').hidden = false; window.scrollTo(0, 0);
-  renderStrip(); showFound(); chip(''); startCam(); OCR.warm();
+  renderStrip(); showFound(); chip(''); clearTimeout(camIdle); if (stream) $('#video').play().catch(() => {}); startCam(); OCR.warm();
   history.pushState({v:'stop'}, '');
 }
-function closeStop() { stopCam(); cur = null; $('#stopView').hidden = true; $('#home').hidden = false; renderHome(); }
+let camIdle = null;
+/* keep the camera running between stops so iPhone doesn't ask permission again; shut it off after 3 idle minutes */
+function closeStop() { clearTimeout(camIdle); camIdle = setTimeout(stopCam, 180000); cur = null; $('#stopView').hidden = true; $('#home').hidden = false; renderHome(); }
 window.addEventListener('popstate', () => { if (!$('#stopView').hidden) closeStop(); });
 $('#newStop').onclick = () => openStop(null);
 $('#back').onclick = async () => {
@@ -463,7 +465,7 @@ async function camFeatures() {
     try { Z.devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); Z.ultra = Z.devs.find(d => /ultra ?wide/i.test(d.label) && !/front/i.test(d.label)) || null; }
     catch (e) { Z.devs = []; }
   }
-  Z.report = `v7 · Zoom: ${Z.hw ? `lens ${Z.hw.min}–${Z.hw.max}× (capped at ${ZCAP}×)` : 'digital'} · 0.5×: ${Z.ultra ? 'yes' : (Z.hw && Z.hw.min < 1 ? 'via zoom' : 'no')} · Flash: ${Z.torch ? 'yes' : 'no'}`;
+  Z.report = `v8 · Zoom: ${Z.hw ? `lens ${Z.hw.min}–${Z.hw.max}× (capped at ${ZCAP}×)` : 'digital'} · 0.5×: ${Z.ultra ? 'yes' : (Z.hw && Z.hw.min < 1 ? 'via zoom' : 'no')} · Flash: ${Z.torch ? 'yes' : 'no'}`;
   $('#flashBtn').hidden = !Z.torch; paintFlash();
   buildChips(); setZoom(Z.z, {quiet:true, force:true});
   if (!Z.reported) { Z.reported = true; setMeta('camReport', Z.report); }
@@ -562,7 +564,9 @@ getMeta('flashOn').then(v => { if (v) { Z.flashOn = true; paintFlash(); } });
 async function torch(on) { const t = stream && stream.getVideoTracks()[0]; if (!Z.torch || !t) return false; try { await Promise.race([t.applyConstraints({advanced:[{torch:on}]}), new Promise(r => setTimeout(r, 800))]); return true; } catch (e) { return false; } }
 
 async function startCam() {
-  if (stream || $('#stopView').hidden) return;
+  if (stream && stream.getVideoTracks().some(t => t.readyState === 'live')) return;
+  if (stream) stopCam();
+  if ($('#stopView').hidden) return;
   $('#camMsg').hidden = true;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return camFail('This browser can\'t show a live camera here. Tap the logo to use the iPhone camera instead.');
   try {
