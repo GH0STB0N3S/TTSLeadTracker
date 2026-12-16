@@ -441,13 +441,13 @@ $('#locToggle').onclick = () => { locOn = !locOn; setMeta('locOn', locOn); $('#l
 const Z = {track:null, hw:null, torch:false, flashOn:false, ultra:null, onUltra:false, z:1, devs:null, reported:false, report:''};
 const zMax = () => Z.hw ? Math.min(Z.hw.max, 10) : 5;
 const zMin = () => (Z.hw && Z.hw.min < 1) ? Math.max(Z.hw.min, 0.5) : (Z.ultra ? 0.5 : 1);
-const zLabel = z => (z < 1 ? (Math.round(z * 10) / 10).toString().replace(/^0/, '') : (Math.round(z * 10) / 10).toString()) + '×';
+const zLabel = z => { const r = Math.round(z * 10) / 10; return (r < 1 ? r.toString().replace(/^0/, '') : r.toString()) + '×'; };
 async function camFeatures() {
   const t = stream && stream.getVideoTracks()[0]; if (!t) return;
   Z.track = t;
   let cap = {}; try { cap = t.getCapabilities ? t.getCapabilities() : {}; } catch (e) {}
   if (!Z.onUltra) {
-    Z.hw = cap.zoom && cap.zoom.max > cap.zoom.min ? {min:cap.zoom.min, max:cap.zoom.max} : null;
+    Z.hw = cap.zoom && cap.zoom.max > cap.zoom.min ? {min:cap.zoom.min, max:cap.zoom.max, step:cap.zoom.step || 0.1} : null;
     Z.torch = !!cap.torch || (Array.isArray(cap.fillLightMode) && cap.fillLightMode.includes('flash'));
   }
   if (!Z.devs) {
@@ -474,25 +474,29 @@ function paintChips() {
 }
 let zPending = null, zBusy = false;
 async function applyZoom(z, quiet) {
-  z = Math.min(zMax(), Math.max(zMin(), Math.round(z * 10) / 10)); Z.z = z;
+  z = Math.min(zMax(), Math.max(zMin(), z)); if (!isFinite(z)) z = 1;
+  const same = Math.abs(z - Z.z) < 0.001; Z.z = z;
   const wantUltra = z < 1 && Z.ultra && !(Z.hw && Z.hw.min < 1);
   if (wantUltra !== Z.onUltra) { Z.onUltra = wantUltra; stopCam(); await startCam(); return; }
   const v = $('#video');
   if (Z.hw && !Z.onUltra) {
     v.style.transform = '';
-    zPending = z; if (zBusy) return; zBusy = true;
-    while (zPending !== null) { const q = zPending; zPending = null; try { await Z.track.applyConstraints({advanced:[{zoom:q}]}); } catch (e) {} }
+    zPending = Math.min(Z.hw.max, Math.round(z / Z.hw.step) * Z.hw.step); if (zBusy) return; zBusy = true;
+    while (zPending !== null) { const q = zPending; zPending = null; try { await Promise.race([Z.track.applyConstraints({advanced:[{zoom:q}]}), new Promise(r => setTimeout(r, 700))]); } catch (e) {} }
     zBusy = false;
   } else v.style.transform = !Z.onUltra && z > 1 ? `scale(${z})` : '';
   paintChips(); if (!quiet) showWheel();
+  if (same && !quiet && (z >= zMax() - 0.001 || z <= zMin() + 0.001) && navigator.vibrate) navigator.vibrate(8);
 }
 /* tap a chip, or drag across the chips to open the wheel */
 let drag = null;
-$('#zchips').addEventListener('pointerdown', e => { drag = {x:e.clientX, z:Z.z, moved:false, btn:e.target.closest('[data-z]')}; $('#zchips').setPointerCapture(e.pointerId); });
+$('#zchips').addEventListener('pointerdown', e => { drag = {x:e.clientX, last:e.clientX, moved:false, btn:e.target.closest('[data-z]')}; $('#zchips').setPointerCapture(e.pointerId); });
 $('#zchips').addEventListener('pointermove', e => {
-  if (!drag) return; const dx = e.clientX - drag.x;
-  if (!drag.moved && Math.abs(dx) < 8) return; drag.moved = true;
-  applyZoom(drag.z - dx / 60);
+  if (!drag) return;
+  if (!drag.moved && Math.abs(e.clientX - drag.x) < 8) return;
+  if (!drag.moved) { drag.moved = true; drag.last = e.clientX; }
+  const step = (drag.last - e.clientX) / 60; drag.last = e.clientX;
+  if (step) applyZoom(Z.z + step * (Z.z >= 3 ? 1.5 : 1));
 });
 $('#zchips').addEventListener('pointerup', e => {
   if (drag && !drag.moved && drag.btn) applyZoom(+drag.btn.dataset.z);
@@ -501,8 +505,8 @@ $('#zchips').addEventListener('pointerup', e => {
 $('#zchips').addEventListener('pointercancel', () => { drag = null; hideWheelSoon(); });
 /* pinch on the viewfinder */
 const pts = new Map(); let pinch = null;
-$('#vf').addEventListener('pointerdown', e => { if (e.target.closest('button')) return; pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = {d:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z:Z.z}; } });
-$('#vf').addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; applyZoom(pinch.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d); } });
+$('#vf').addEventListener('pointerdown', e => { if (e.target.closest('button')) return; pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = {d:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)}; } });
+$('#vf').addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch.d > 0) applyZoom(Z.z * d / pinch.d); pinch.d = d; } });
 ['pointerup','pointercancel','pointerleave'].forEach(t => $('#vf').addEventListener(t, e => { pts.delete(e.pointerId); if (pts.size < 2 && pinch) { pinch = null; hideWheelSoon(); } }));
 $('#vf').addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, {passive:false});
 /* the wheel itself */
