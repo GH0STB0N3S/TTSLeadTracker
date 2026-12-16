@@ -66,14 +66,19 @@ main{max-width:560px;margin:0 auto;padding-bottom:calc(120px + env(safe-area-ins
 .vr{display:flex;gap:8px;align-items:center}
 .flashb{width:34px;height:34px;border-radius:50%;background:rgba(18,26,48,.78);border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;padding:0}
 .flashb.on{background:#fff;border-color:#fff;box-shadow:0 0 14px rgba(255,255,255,.55)}
-.flashb[hidden],.zchips[hidden],.zwheel[hidden],.zval[hidden]{display:none}
+.flashb[hidden],.zchips[hidden]{display:none}
 .vf video{transform-origin:center;transition:transform .08s linear}
-.zchips{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:6px;padding:5px;border-radius:22px;background:rgba(12,18,36,.55);z-index:3;touch-action:none;transition:opacity .2s}
-.zchips.dim{opacity:0}
+.zchips{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:6px;padding:5px;border-radius:22px;background:rgba(12,18,36,.55);z-index:3;touch-action:none;transition:opacity .18s,transform .2s}
+.zchips button{transition:width .15s,height .15s,background .15s}
+.zoomui .zchips{opacity:0;transform:translateX(-50%) scale(.9)}
 .zchips button{width:34px;height:34px;border-radius:50%;border:0;display:flex;align-items:center;justify-content:center;font:600 13px Barlow,sans-serif;color:#e8ecf6;background:rgba(255,255,255,.1);padding:0}
 .zchips button.a{width:40px;height:40px;margin:-3px 0;background:#A4343A;color:#fff;font-size:14px;box-shadow:0 0 12px rgba(164,52,58,.6)}
-.zwheel{position:absolute;left:0;right:0;bottom:0;width:100%;height:150px;z-index:3;pointer-events:none}
-.zval{position:absolute;left:50%;bottom:112px;transform:translateX(-50%);background:#A4343A;color:#fff;font:700 18px "Barlow Condensed",sans-serif;padding:4px 12px;border-radius:14px;z-index:3;pointer-events:none}
+.zwheel{position:absolute;left:0;right:0;bottom:0;width:100%;height:150px;z-index:3;pointer-events:none;opacity:0;transform:translateY(24px);transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.3,1.2)}
+.zoomui .zwheel{opacity:1;transform:none}
+.zval{position:absolute;left:50%;bottom:118px;transform:translateX(-50%) translateY(10px);opacity:0;background:#A4343A;color:#fff;font:700 20px "Barlow Condensed",sans-serif;letter-spacing:.5px;padding:4px 14px;border-radius:16px;z-index:3;pointer-events:none;box-shadow:0 0 16px rgba(164,52,58,.65);transition:opacity .18s,transform .22s cubic-bezier(.2,.9,.3,1.2)}
+.zoomui .zval{opacity:1;transform:translateX(-50%)}
+.zval.pop{animation:zpop .22s ease-out}
+@keyframes zpop{0%{transform:translateX(-50%) scale(1)}45%{transform:translateX(-50%) scale(1.18)}100%{transform:translateX(-50%) scale(1)}}
 .vf{touch-action:none}
 .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:4}
 .flash.go{animation:fl .35s ease-out}@keyframes fl{0%{opacity:.85}100%{opacity:0}}
@@ -150,7 +155,7 @@ textarea.in{min-height:92px;resize:vertical;line-height:1.4}
     <video id="video" playsinline muted autoplay></video>
     <div class="msg" id="camMsg" hidden><span id="camMsgText"></span><button class="gbtn" id="camRetry" type="button">Turn on camera</button></div>
     <div class="vtop"><button class="chipd" id="back" type="button">‹ Today</button><div class="vr"><button class="chipd" id="locToggle" type="button"></button><button class="flashb" id="flashBtn" type="button" hidden></button></div></div>
-    <svg class="zwheel" id="zwheel" viewBox="0 0 390 150" preserveAspectRatio="xMidYMax meet" aria-hidden="true" hidden></svg><div class="zval" id="zval" hidden></div>
+    <svg class="zwheel" id="zwheel" viewBox="0 0 390 150" preserveAspectRatio="xMidYMax meet" aria-hidden="true"></svg><div class="zval" id="zval" aria-live="polite"></div>
     <div class="zchips" id="zchips" role="group" aria-label="Zoom" hidden></div>
     <div class="ocrchip" id="ocrChip" role="status" hidden></div>
     <div class="flash" id="flash"></div>
@@ -437,43 +442,44 @@ document.querySelectorAll('.h').forEach(b => b.onclick = () => setHeat(cur.heat 
 $('#locToggle').onclick = () => { locOn = !locOn; setMeta('locOn', locOn); $('#locToggle').textContent = locOn ? '📍 Location on' : '📍 Location off'; };
 
 /* camera */
-/* ---------- zoom, lenses and flash ---------- */
-const Z = {track:null, hw:null, torch:false, flashOn:false, ultra:null, onUltra:false, z:1, devs:null, reported:false, report:''};
-const zMax = () => Z.hw ? Math.min(Z.hw.max, 10) : 5;
+/* ---------- zoom, lenses and flash (v7) ---------- */
+const Z = {track:null, hw:null, torch:false, flashOn:false, ultra:null, onUltra:false, z:1, devs:null, reported:false, report:'', hwOff:false};
+const ZCAP = 5;
+const zMax = () => Math.min(ZCAP, Z.hw ? Z.hw.max : ZCAP);
 const zMin = () => (Z.hw && Z.hw.min < 1) ? Math.max(Z.hw.min, 0.5) : (Z.ultra ? 0.5 : 1);
+const DETENTS = [0.5, 1, 2, 3, 5];
 const zLabel = z => { const r = Math.round(z * 10) / 10; return (r < 1 ? r.toString().replace(/^0/, '') : r.toString()) + '×'; };
+/* iPhone haptic tick (iOS 18 switch trick); harmless where unsupported */
+const hapt = (() => { const l = document.createElement('label'), i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); l.style.cssText = 'position:fixed;left:-99px;top:0;width:1px;height:1px;overflow:hidden'; l.appendChild(i); document.body.appendChild(l); return () => { try { if (navigator.vibrate) navigator.vibrate(6); else l.click(); } catch (e) {} }; })();
 async function camFeatures() {
   const t = stream && stream.getVideoTracks()[0]; if (!t) return;
   Z.track = t; zLast = null;
   let cap = {}; try { cap = t.getCapabilities ? t.getCapabilities() : {}; } catch (e) {}
   if (!Z.onUltra) {
-    Z.hw = cap.zoom && cap.zoom.max > cap.zoom.min ? {min:cap.zoom.min, max:cap.zoom.max, step:cap.zoom.step || 0.1} : null;
-    Z.torch = !!cap.torch || (Array.isArray(cap.fillLightMode) && cap.fillLightMode.includes('flash'));
+    Z.hw = !Z.hwOff && cap.zoom && cap.zoom.max > cap.zoom.min ? {min:cap.zoom.min, max:cap.zoom.max, step:cap.zoom.step || 0.1} : null;
+    Z.torch = !!cap.torch;
   }
   if (!Z.devs) {
-    try {
-      Z.devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
-      Z.ultra = Z.devs.find(d => /ultra ?wide/i.test(d.label) && !/front/i.test(d.label)) || null;
-    } catch (e) { Z.devs = []; }
+    try { Z.devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); Z.ultra = Z.devs.find(d => /ultra ?wide/i.test(d.label) && !/front/i.test(d.label)) || null; }
+    catch (e) { Z.devs = []; }
   }
-  Z.report = `v6 · Zoom: ${Z.hw ? `real lens zoom ${Z.hw.min}–${Z.hw.max}×` : 'digital only (crops)'} · 0.5× lens: ${Z.ultra ? 'found' : (Z.hw && Z.hw.min < 1 ? 'via zoom' : 'not found')} · Flash: ${Z.torch ? 'supported' : 'not supported'}`;
+  Z.report = `v7 · Zoom: ${Z.hw ? `lens ${Z.hw.min}–${Z.hw.max}× (capped at ${ZCAP}×)` : 'digital'} · 0.5×: ${Z.ultra ? 'yes' : (Z.hw && Z.hw.min < 1 ? 'via zoom' : 'no')} · Flash: ${Z.torch ? 'yes' : 'no'}`;
   $('#flashBtn').hidden = !Z.torch; paintFlash();
-  buildChips(); applyZoom(Z.z, true);
-  if (!Z.reported) { Z.reported = true; setMeta('camReport', Z.report + ` · ${t.label || 'camera'} · ${navigator.userAgent.match(/OS [\d_]+/) ? navigator.userAgent.match(/OS [\d_]+/)[0].replace(/_/g, '.') : ''}`); toast('Camera check · ' + Z.report, 7000); }
+  buildChips(); setZoom(Z.z, {quiet:true, force:true});
+  if (!Z.reported) { Z.reported = true; setMeta('camReport', Z.report); }
 }
 function buildChips() {
-  const levels = [zMin() < 1 ? 0.5 : null, 1, 2, 3].filter(v => v !== null && v <= zMax() + 0.01);
+  const levels = DETENTS.filter(v => v >= zMin() - 0.001 && v <= zMax() + 0.001);
   $('#zchips').innerHTML = levels.map(v => `<button type="button" data-z="${v}">${v === 0.5 ? '.5' : v}</button>`).join('');
-  $('#zchips').hidden = levels.length < 2;
-  paintChips();
+  $('#zchips').hidden = levels.length < 2; paintChips();
 }
 function paintChips() {
   const z = Z.z, btns = [...$('#zchips').querySelectorAll('button')], vals = btns.map(b => +b.dataset.z);
-  let act = vals.reduce((a, v) => (v <= z + 0.001 ? v : a), vals[0]);
-  btns.forEach(b => { const v = +b.dataset.z, on = v === act; b.classList.toggle('a', on); b.textContent = on ? zLabel(on && Math.abs(z - v) > 0.05 ? z : v) : (v === 0.5 ? '.5' : v); b.setAttribute('aria-pressed', on); });
+  const act = vals.reduce((a, v) => (v <= z + 0.001 ? v : a), vals[0]);
+  btns.forEach(b => { const v = +b.dataset.z, on = v === act; b.classList.toggle('a', on); b.textContent = on ? zLabel(Math.abs(z - v) > 0.05 ? z : v) : (v === 0.5 ? '.5' : v); b.setAttribute('aria-pressed', on); });
 }
-let zPending = null, zBusy = false, zLast = null, zErr = '', zStuck = 0;
-/* send zoom to the camera one request at a time, newest value only, never the same value twice */
+/* camera zoom requests: one at a time, newest only, no repeats; falls back to digital if the lens stops answering */
+let zPending = null, zBusy = false, zLast = null, zErr = '';
 async function zPump() {
   zBusy = true;
   while (zPending !== null) {
@@ -481,69 +487,79 @@ async function zPump() {
     if (zLast !== null && Math.abs(q - zLast) < 0.001) continue;
     const t = stream && stream.getVideoTracks()[0]; if (!t) break;
     let done = false;
-    const watchdog = new Promise(r => setTimeout(() => { if (!done) { zStuck++; zErr = 'camera slow to respond'; } r(); }, 2000));
-    try { await Promise.race([t.applyConstraints({advanced:[{zoom:q}]}).then(() => { done = true; zLast = q; }), watchdog]); }
-    catch (e) { done = true; zErr = (e && (e.name + ' ' + (e.message || ''))) || 'error'; zLast = null; }
+    const dog = new Promise(r => setTimeout(r, 1500));
+    try { await Promise.race([t.applyConstraints({advanced:[{zoom:q}]}).then(() => { done = true; zLast = q; }), dog]); }
+    catch (e) { done = true; zErr = (e && e.name) || 'error'; }
+    if (!done || zErr) { zErr = zErr || 'lens stopped responding'; Z.hwOff = true; Z.hw = null; zPending = null; setZoom(Z.z, {quiet:true, force:true}); break; }
   }
   zBusy = false;
 }
-async function applyZoom(z, quiet) {
+async function setZoom(z, o = {}) {
   z = Math.min(zMax(), Math.max(zMin(), z)); if (!isFinite(z)) z = 1;
-  const same = Math.abs(z - Z.z) < 0.001; Z.z = z;
-  const wantUltra = z < 1 && Z.ultra && !(Z.hw && Z.hw.min < 1);
+  if (!o.force && Math.abs(z - Z.z) < 0.001) return;
+  const crossed = DETENTS.some(d => (Z.z - d) * (z - d) < 0 || (Math.abs(z - d) < 0.001 && Math.abs(Z.z - d) >= 0.001));
+  Z.z = z;
+  const wantUltra = z < 1 && !!Z.ultra && !(Z.hw && Z.hw.min < 1);
   if (wantUltra !== Z.onUltra) { Z.onUltra = wantUltra; stopCam(); await startCam(); return; }
   const v = $('#video');
-  if (Z.hw && !Z.onUltra) {
-    v.style.transform = '';
-    zPending = Math.min(Z.hw.max, Math.max(Z.hw.min, Math.round(z / Z.hw.step) * Z.hw.step));
-    if (!zBusy) zPump();
-  } else v.style.transform = !Z.onUltra && z > 1 ? `scale(${z})` : '';
-  paintChips(); if (!quiet) showWheel();
-  if (same && !quiet && (z >= zMax() - 0.001 || z <= zMin() + 0.001) && navigator.vibrate) navigator.vibrate(8);
+  if (Z.hw && !Z.onUltra) { v.style.transform = ''; zPending = Math.min(Z.hw.max, Math.max(Z.hw.min, Math.round(z / Z.hw.step) * Z.hw.step)); if (!zBusy) zPump(); }
+  else v.style.transform = !Z.onUltra && z > 1 ? `scale(${z})` : '';
+  paintChips();
+  if (!o.quiet) { showWheel(); if (crossed) { hapt(); popVal(); } }
 }
-/* tap a chip, or drag across the chips to open the wheel */
+/* smooth glide when a chip is tapped */
+let glide = 0;
+function glideTo(target) {
+  const from = Z.z, t0 = performance.now(), dur = 260, id = ++glide;
+  const ease = t => 1 - Math.pow(1 - t, 3);
+  (function step(now) { if (id !== glide) return; const k = Math.min(1, (now - t0) / dur); setZoom(from + (target - from) * ease(k)); if (k < 1) requestAnimationFrame(step); else { setZoom(target, {force:true}); hideWheelSoon(); } })(t0);
+}
+/* drag across the chips: wheel with soft detents at .5, 1, 2, 3, 5 */
 let drag = null;
-$('#zchips').addEventListener('pointerdown', e => { drag = {x:e.clientX, last:e.clientX, moved:false, btn:e.target.closest('[data-z]')}; $('#zchips').setPointerCapture(e.pointerId); });
+const snap = raw => { for (const d of DETENTS) if (Math.abs(raw - d) < 0.09 * Math.max(1, d / 2)) return d; return raw; };
+$('#zchips').addEventListener('pointerdown', e => { glide++; drag = {x:e.clientX, last:e.clientX, raw:Z.z, moved:false, btn:e.target.closest('[data-z]')}; try { $('#zchips').setPointerCapture(e.pointerId); } catch (_) {} });
 $('#zchips').addEventListener('pointermove', e => {
   if (!drag) return;
   if (!drag.moved && Math.abs(e.clientX - drag.x) < 8) return;
   if (!drag.moved) { drag.moved = true; drag.last = e.clientX; }
-  const step = (drag.last - e.clientX) / 60; drag.last = e.clientX;
-  if (step) applyZoom(Z.z + step * (Z.z >= 3 ? 1.5 : 1));
+  const dx = drag.last - e.clientX; drag.last = e.clientX;
+  drag.raw = Math.min(zMax(), Math.max(zMin(), drag.raw + dx / 70 * Math.max(1, drag.raw / 2)));
+  setZoom(snap(drag.raw));
 });
-$('#zchips').addEventListener('pointerup', e => {
-  if (drag && !drag.moved && drag.btn) applyZoom(+drag.btn.dataset.z);
-  drag = null; hideWheelSoon();
-});
-$('#zchips').addEventListener('pointercancel', () => { drag = null; hideWheelSoon(); });
+const endDrag = e => { if (drag && !drag.moved && drag.btn) glideTo(+drag.btn.dataset.z); else hideWheelSoon(); drag = null; };
+$('#zchips').addEventListener('pointerup', endDrag);
+$('#zchips').addEventListener('pointercancel', endDrag);
 /* pinch on the viewfinder */
 const pts = new Map(); let pinch = null;
-$('#vf').addEventListener('pointerdown', e => { if (e.target.closest('button')) return; pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = {d:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)}; } });
-$('#vf').addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch.d > 0) applyZoom(Z.z * d / pinch.d); pinch.d = d; } });
+$('#vf').addEventListener('pointerdown', e => { if (e.target.closest('button')) return; pts.set(e.pointerId, e); if (pts.size === 2) { glide++; const [a, b] = [...pts.values()]; pinch = {d:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), raw:Z.z}; } });
+$('#vf').addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch.d > 0) pinch.raw = Math.min(zMax(), Math.max(zMin(), pinch.raw * d / pinch.d)); pinch.d = d; setZoom(snap(pinch.raw)); } });
 ['pointerup','pointercancel','pointerleave'].forEach(t => $('#vf').addEventListener(t, e => { pts.delete(e.pointerId); if (pts.size < 2 && pinch) { pinch = null; hideWheelSoon(); } }));
 $('#vf').addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, {passive:false});
-/* the wheel itself */
+/* the wheel */
 let wheelT = null;
 function showWheel() {
   clearTimeout(wheelT);
   const val = Z.z, cx = 195, cy = 330, R = 260, a0 = 40 * Math.PI / 180, p = [];
-  p.push(`<path d="M${(cx - R * Math.sin(a0)).toFixed(1)},${(cy - R * Math.cos(a0)).toFixed(1)} A${R},${R} 0 0 1 ${(cx + R * Math.sin(a0)).toFixed(1)},${(cy - R * Math.cos(a0)).toFixed(1)}" fill="none" stroke="rgba(12,18,36,.7)" stroke-width="62"/>`);
+  p.push(`<defs><linearGradient id="zg" x1="0" x2="1"><stop offset="0" stop-color="#0c1224" stop-opacity="0"/><stop offset=".22" stop-color="#0c1224" stop-opacity=".66"/><stop offset=".78" stop-color="#0c1224" stop-opacity=".66"/><stop offset="1" stop-color="#0c1224" stop-opacity="0"/></linearGradient></defs>`);
+  p.push(`<path d="M${(cx - R * Math.sin(a0)).toFixed(1)},${(cy - R * Math.cos(a0)).toFixed(1)} A${R},${R} 0 0 1 ${(cx + R * Math.sin(a0)).toFixed(1)},${(cy - R * Math.cos(a0)).toFixed(1)}" fill="none" stroke="url(#zg)" stroke-width="64"/>`);
   for (let i = Math.round(zMin() * 10); i <= Math.round(zMax() * 10); i++) {
-    const v = i / 10, ang = (v - val) * 34; if (Math.abs(ang) > 37) continue;
-    const major = [0.5, 1, 2, 3, 5, 10].includes(v) || (v > 3 && Number.isInteger(v)), L = major ? 18 : 9, a = ang * Math.PI / 180;
-    p.push(`<line x1="${(cx + (R - 6 - L) * Math.sin(a)).toFixed(1)}" y1="${(cy - (R - 6 - L) * Math.cos(a)).toFixed(1)}" x2="${(cx + (R - 6) * Math.sin(a)).toFixed(1)}" y2="${(cy - (R - 6) * Math.cos(a)).toFixed(1)}" stroke="${major ? '#fff' : 'rgba(255,255,255,.5)'}" stroke-width="${major ? 2.2 : 1.2}" stroke-linecap="round"/>`);
-    if (major) p.push(`<text x="${(cx + (R + 14) * Math.sin(a)).toFixed(1)}" y="${(cy - (R + 14) * Math.cos(a) + 5).toFixed(1)}" fill="#fff" font-family="Barlow" font-weight="600" font-size="13" text-anchor="middle">${v === 0.5 ? '.5' : v}×</text>`);
+    const v = i / 10, ang = (v - val) * 30; if (Math.abs(ang) > 38) continue;
+    const det = DETENTS.includes(v), half = !det && Number.isInteger(v * 2), near = Math.max(0, 1 - Math.abs(ang) / 38);
+    const L = det ? 20 : half ? 13 : 8, a = ang * Math.PI / 180, op = (0.25 + 0.75 * near).toFixed(2);
+    p.push(`<line x1="${(cx + (R - 8 - L) * Math.sin(a)).toFixed(1)}" y1="${(cy - (R - 8 - L) * Math.cos(a)).toFixed(1)}" x2="${(cx + (R - 8) * Math.sin(a)).toFixed(1)}" y2="${(cy - (R - 8) * Math.cos(a)).toFixed(1)}" stroke="#fff" stroke-opacity="${op}" stroke-width="${det ? 2.6 : 1.3}" stroke-linecap="round"/>`);
+    if (det && Math.abs(ang) > 4) p.push(`<text x="${(cx + (R + 15) * Math.sin(a)).toFixed(1)}" y="${(cy - (R + 15) * Math.cos(a) + 5).toFixed(1)}" fill="#fff" fill-opacity="${op}" font-family="Barlow Condensed" font-weight="700" font-size="15" text-anchor="middle">${v === 0.5 ? '.5' : v}×</text>`);
   }
-  p.push(`<path d="M${cx - 7},${cy - R - 26} L${cx + 7},${cy - R - 26} L${cx},${cy - R - 15} Z" fill="#E0737B"/><line x1="${cx}" y1="${cy - R - 14}" x2="${cx}" y2="${cy - R + 22}" stroke="#E0737B" stroke-width="3" stroke-linecap="round"/>`);
+  p.push(`<line x1="${cx}" y1="${cy - R + 2}" x2="${cx}" y2="${cy - R + 34}" stroke="#E0737B" stroke-width="3.5" stroke-linecap="round"/>`);
   $('#zwheel').innerHTML = p.join(''); $('#zval').textContent = zLabel(val);
-  $('#zwheel').removeAttribute('hidden'); $('#zval').hidden = false; $('#zchips').classList.add('dim');
+  $('#vf').classList.add('zoomui');
 }
-function hideWheelSoon() { clearTimeout(wheelT); wheelT = setTimeout(() => { $('#zwheel').setAttribute('hidden', ''); $('#zval').hidden = true; $('#zchips').classList.remove('dim'); }, 900); }
-/* flash: lights the torch for the moment the photo is taken */
+function popVal() { const e = $('#zval'); e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop'); }
+function hideWheelSoon() { clearTimeout(wheelT); wheelT = setTimeout(() => $('#vf').classList.remove('zoomui'), 1100); }
+/* flash: lights for the moment the photo is taken */
 function paintFlash() { const b = $('#flashBtn'); b.classList.toggle('on', Z.flashOn); b.setAttribute('aria-pressed', Z.flashOn); b.setAttribute('aria-label', Z.flashOn ? 'Flash on' : 'Flash off'); b.innerHTML = Z.flashOn ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="#1B2440" stroke="#1B2440" stroke-width="1.6" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>' : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/><path d="M4 4l16 16"/></svg>'; }
-$('#flashBtn').onclick = () => { Z.flashOn = !Z.flashOn; paintFlash(); setMeta('flashOn', Z.flashOn); };
+$('#flashBtn').onclick = () => { Z.flashOn = !Z.flashOn; paintFlash(); setMeta('flashOn', Z.flashOn); hapt(); };
 getMeta('flashOn').then(v => { if (v) { Z.flashOn = true; paintFlash(); } });
-async function torch(on) { if (!Z.torch || !Z.track) return false; try { await Z.track.applyConstraints({advanced:[{torch:on}]}); return true; } catch (e) { return false; } }
+async function torch(on) { const t = stream && stream.getVideoTracks()[0]; if (!Z.torch || !t) return false; try { await Promise.race([t.applyConstraints({advanced:[{torch:on}]}), new Promise(r => setTimeout(r, 800))]); return true; } catch (e) { return false; } }
 
 async function startCam() {
   if (stream || $('#stopView').hidden) return;
@@ -605,7 +621,7 @@ $('#shutter').onclick = async () => {
   if (navigator.vibrate) navigator.vibrate(15);
   const lit = Z.flashOn && await torch(true);
   if (lit) await new Promise(r => setTimeout(r, 450));
-  const W = v.videoWidth, H = v.videoHeight, dz = (!Z.hw && !Z.onUltra && Z.z > 1) ? Z.z : 1;
+  const W = v.videoWidth, H = v.videoHeight, dz = (!Z.hw && !Z.onUltra && Z.z > 1) ? Z.z : 1; // digital zoom: crop to match the preview
   const crop = dz > 1 ? [(W - W / dz) / 2, (H - H / dz) / 2, W / dz, H / dz] : null;
   const shot = await toJpeg(v, W, H, crop);
   if (lit) torch(false);
@@ -817,7 +833,7 @@ function syncDlg() {
     <p>${on ? 'Stops upload to your private TTSFieldInbox repo, encrypted with the tracker password.' : 'Paste your GitHub token and the tracker password once. After that every saved stop uploads by itself.'}</p>
     <input class="in" id="ghTok" type="password" autocomplete="off" placeholder="${on ? 'New GitHub token (optional)' : 'GitHub token (github_pat_…)'}" style="margin:6px 0">
     <input class="in" id="ghPw" type="password" autocomplete="current-password" placeholder="Tracker password" style="margin:6px 0">
-    <p style="font-size:12.5px;color:#aab3c9;margin:2px 0 6px">${esc(Z.report ? "Camera check: " + Z.report + (zErr ? " · last zoom issue: " + zErr + " (" + zStuck + ")" : "") : "")}</p>
+    <p style="font-size:12.5px;color:#aab3c9;margin:2px 0 6px">${esc(Z.report ? "Camera check: " + Z.report + (zErr ? " · zoom note: " + zErr : "") : "")}</p>
     <p id="ghMsg" role="status" style="min-height:1.2em;color:#ffd27a"></p>
     <div class="acts">${on ? '<button class="gbtn danger" type="button" data-a="off">Turn off</button>' : ''}<button class="gbtn" type="button" data-a="no">Close</button><button class="gbtn" type="button" data-a="go">${on ? 'Update' : 'Turn on'}</button></div></div>`;
   d.onclick = async e => {
